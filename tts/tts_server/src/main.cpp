@@ -10,11 +10,16 @@
 #include <atomic>
 #include <memory>
 
+// TTS 主服务监听 7777：接收 LLM/RAG 分段文本并返回确认。
 zmq_component::ZmqServer server("tcp://*:7777");
+// 状态服务监听 6677：用于和上游语音链路同步“上一轮播放是否结束”。
 zmq_component::ZmqServer status_server("tcp://*:6677");
+// first_msg 表示当前轮次是否处在首段/结束同步阶段，END 到达后会重新置 true。
 std::atomic<bool> first_msg(true);
 
 void synthesis_worker(DoubleMessageQueue &queue, TTSModel &model) {
+    // 文本合成线程：从 text_queue 取文本，调用 TTSModel 推理生成 PCM 音频，再放入 audio_queue。
+    // 这样主线程接收文本和播放线程播放音频都不会被 TTS 推理过程直接阻塞。
     // utils::set_realtime_priority(pthread_self(), 99);
 
     while (true) {
@@ -22,6 +27,7 @@ void synthesis_worker(DoubleMessageQueue &queue, TTSModel &model) {
         if (text.empty()) break;
 
         if (text.find("END") != std::string::npos) {
+            // END 表示当前回答的最后一段文本。去掉 END 后继续合成剩余文本，并标记本轮即将结束。
             first_msg = true;
             size_t end_pos = text.find("END");
             text = text.substr(0, end_pos);
@@ -33,6 +39,7 @@ void synthesis_worker(DoubleMessageQueue &queue, TTSModel &model) {
             int16_t* wavData = model.infer(text, audio_len);
             
             if (wavData && audio_len > 0) {
+                // 将 TTS 库返回的音频复制到队列托管内存中，随后释放模型侧分配的数据。
                 auto audio_data = std::make_unique<int16_t[]>(audio_len);
                 memcpy(audio_data.get(), wavData, audio_len * sizeof(int16_t));
                 queue.push_audio(std::move(audio_data), audio_len, first_msg);
@@ -46,6 +53,8 @@ void synthesis_worker(DoubleMessageQueue &queue, TTSModel &model) {
 }
 
 void playback_worker(DoubleMessageQueue &queue, AudioPlayer &player) {
+    // 音频播放线程：从 audio_queue 取合成后的 PCM 数据并调用 ALSA 播放。
+    // 它和 synthesis_worker 解耦，形成“文本队列 + 音频队列”的生产者-消费者模型。
     while (true) {
         auto msg = queue.pop_audio();
         if (msg.data == nullptr) break;
@@ -53,6 +62,7 @@ void playback_worker(DoubleMessageQueue &queue, AudioPlayer &player) {
         player.play(msg.data.get(), msg.length * sizeof(int16_t), 1.0f);
         
         if (msg.is_last) {
+            // 播放到当前轮次最后一段后，通知状态服务播放完成。
             status_server.send("[tts -> voice]play end success");
         }
     }
@@ -70,11 +80,13 @@ int main(int argc, char **argv) {
         AudioPlayer player;
         DoubleMessageQueue queue;
 
+        // 启动两个后台线程：一个负责文本转语音，一个负责音频播放。
         std::thread synthesis_thread(synthesis_worker, std::ref(queue), std::ref(model));
         std::thread playback_thread(playback_worker, std::ref(queue), std::ref(player));
 
         while (true) {
             if (first_msg) {
+                // 新一轮语音响应开始前，先等待上游状态请求，保证播放状态被同步。
                 std::string req = status_server.receive();
                 std::cout << "[voice -> tts] received: " << req << std::endl;
             }
@@ -85,7 +97,8 @@ int main(int argc, char **argv) {
             std::cout << "[llm -> tts] received: " << text << std::endl;
 
             if (!text.empty() && text.find("<think>") == std::string::npos) {
-              
+                // 过滤模型思考标记相关内容，只把真正需要播放的文本送入合成队列。
+               
     
                 queue.push_text(text);
             }

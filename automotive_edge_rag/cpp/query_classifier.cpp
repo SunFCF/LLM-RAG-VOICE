@@ -16,8 +16,10 @@ namespace edge_llm_rag
         QueryFeatures features;
         features.query_length = static_cast<int>(query.length());
 
+        // 先在所有关键词表里做字符串包含匹配，得到命中的关键词。
         features.keywords = extract_keywords(query);
 
+        // 这些分数是规则打分：命中不同类别关键词会累加不同权重。
         features.urgency_score = calculate_urgency_score(features.keywords);
         features.complexity_score = calculate_complexity_score(query, features.keywords);
         features.factual_score = calculate_factual_score(features.keywords);
@@ -38,6 +40,12 @@ namespace edge_llm_rag
 
         classification.requires_immediate_response = features.urgency_score > 0.7f;
 
+        // 路由优先级：
+        // 1. 紧急类最高，直接知识库直答；
+        // 2. 事实类次之，直接知识库直答；
+        // 3. 创意类直接 LLM；
+        // 4. 复杂类走 RAG+LLM；
+        // 5. 未命中明显规则的默认 UNKNOWN，后续走混合路径。
         if (features.urgency_score > 0.7f || features.contains_emergency_words)
         {
             classification.query_type = QueryClassification::EMERGENCY_QUERY;
@@ -64,26 +72,32 @@ namespace edge_llm_rag
 
     void QueryClassifier::initialize_keyword_dictionary()
     {
+        // 故障、安全、危险相关词。命中后倾向走知识库直答，减少 LLM 编造风险。
         keyword_dict_["emergency"] = {
             "故障", "警告", "危险", "紧急", "异常", "失灵", "失效", "损坏",
             "发动机故障", "制动故障", "转向故障", "电气故障", "安全气囊", "ABS故障"};
 
+        // 车辆硬件/系统相关词。用于判断是否属于车载事实知识。
         keyword_dict_["technical"] = {
             "发动机", "制动", "变速箱", "电气", "空调", "转向", "悬挂", "轮胎",
             "机油", "冷却液", "制动液", "变速箱油", "电瓶", "发电机", "起动机"};
 
+        // 保养维修相关词。命中后通常需要从车载手册中找标准说明。
         keyword_dict_["maintenance"] = {
             "保养", "维修", "更换", "检查", "清洁", "调整", "润滑", "紧固",
             "定期保养", "机油更换", "滤清器", "火花塞", "制动片", "轮胎更换"};
 
+        // 座舱功能相关词。用于覆盖自动泊车、巡航、座椅等功能咨询。
         keyword_dict_["feature"] = {
             "自动泊车", "车道保持", "定速巡航", "导航", "娱乐", "空调控制",
             "座椅调节", "后视镜", "雨刷", "灯光", "音响", "蓝牙"};
 
+        // 疑问词目前主要作为特征保留，方便后续扩展更细粒度分类。
         keyword_dict_["question"] = {
             "什么", "怎么", "如何", "为什么", "哪里", "何时", "多少", "哪个",
             "吗", "呢", "嘛", "能不能", "可不可以", "有没有", "推荐一下", "怎么去", "去哪里", "怎么玩"};
 
+        // 开放/创意类问题更适合 LLM 直接生成，不强依赖车载知识库。
         keyword_dict_["creative"] = {
             "推荐", "建议", "想法", "创意", "优化", "改进", "设计", "规划",
             "旅游", "旅行", "出行", "景点", "门票", "酒店", "民宿", "机票", "火车票", "高铁",
@@ -100,6 +114,7 @@ namespace edge_llm_rag
     {
         std::vector<std::string> keywords;
 
+        // 简单规则匹配：只要 query 中包含词表里的词，就认为命中该关键词。
         for (const auto &[category, words] : keyword_dict_)
         {
             for (const auto &word : words)

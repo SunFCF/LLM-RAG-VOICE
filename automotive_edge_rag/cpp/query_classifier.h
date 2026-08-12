@@ -10,7 +10,9 @@ namespace edge_llm_rag
 
     struct QueryFeatures
     {
+        // 从用户问题中命中的关键词集合。
         std::vector<std::string> keywords;
+        // 下列分数都由关键词规则计算，不是模型输出。
         float urgency_score;               
         float complexity_score;            
         float factual_score;               
@@ -25,11 +27,11 @@ namespace edge_llm_rag
     {
         enum QueryType
         {
-            FACTUAL_QUERY,   
-            COMPLEX_QUERY,   
-            CREATIVE_QUERY,  
-            EMERGENCY_QUERY, 
-            UNKNOWN_QUERY   
+            FACTUAL_QUERY,   // 事实/车辆功能类：优先知识库直答。
+            COMPLEX_QUERY,   // 复杂解释类：检索知识库后交给 LLM 生成。
+            CREATIVE_QUERY,  // 创意/开放类：直接 LLM。
+            EMERGENCY_QUERY, // 故障/危险类：优先知识库直答，追求可靠和快速。
+            UNKNOWN_QUERY    // 未知类：默认走 RAG+LLM。
         };
 
         QueryType query_type;
@@ -44,8 +46,10 @@ namespace edge_llm_rag
     public:
         explicit QueryClassifier();
 
+        // 抽取关键词并计算各类规则分数。
         QueryFeatures analyze_query_features(const std::string &query);
 
+        // 分类主函数：根据分数阈值输出 QueryType。
         QueryClassification classify_query(const std::string &query);
 
         std::vector<std::string> extract_keywords(const std::string &query);

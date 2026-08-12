@@ -14,18 +14,27 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(
 logger = logging.getLogger(__name__)
 
 class VehicleDataProcessor:
+    """离线知识库构建器：把车辆手册文本处理成 RAG 检索用的向量库。
+
+    学习时重点看这一条链路：
+    原始手册文本 -> 按章节/小节切成片段 -> 生成 embedding -> 保存到 vector_db。
+    """
     
     def __init__(self, model_name):
+        # model_name 是本地 SentenceTransformer 模型路径，只用于把文本编码成向量。
+        # 真正的回答生成由后面的 DeepSeek/RKLLM 模块负责。
         self.model_name = model_name
         self.model = None
         self.embeddings = None
         self.texts = []
         self.metadata = []
         
+        # vector_db 是运行时检索要加载的核心目录；processed_data 当前更多是预留目录。
         os.makedirs("vector_db", exist_ok=True)
         os.makedirs("processed_data", exist_ok=True)
         
     def load_model(self):
+        # 加载句向量模型，后续 generate_embeddings 会用它批量编码知识片段。
         try:
             logger.info(f"正在加载模型: {self.model_name}")
             self.model = SentenceTransformer(self.model_name)
@@ -35,6 +44,7 @@ class VehicleDataProcessor:
             raise
     
     def load_vehicle_data(self, file_path: str) -> List[Dict[str, Any]]:
+        # 读取车辆手册原始文本，并按标题结构解析成知识片段。
         logger.info(f"正在加载数据文件: {file_path}")
         
         with open(file_path, 'r', encoding='utf-8') as f:
@@ -44,6 +54,8 @@ class VehicleDataProcessor:
         return sections
     
     def _parse_vehicle_manual(self, content: str) -> List[Dict[str, Any]]:
+        # 这里决定“知识库片段”如何形成：
+        # "## " 表示一级章节，"### " 表示子章节，标题下的正文会被合并为一个检索单元。
         sections = []
         lines = content.split('\n')
         
@@ -57,6 +69,7 @@ class VehicleDataProcessor:
                 continue
                 
             if line.startswith('## '):
+                # 进入新章节前，先保存上一个章节已累计的正文。
                 if current_section:
                     sections.append({
                         'section': current_section,
@@ -71,6 +84,7 @@ class VehicleDataProcessor:
                 
             # 检测子标题 (###)
             elif line.startswith('### '):
+                # 进入新子章节前，先保存上一个子章节已累计的正文。
                 if current_subsection and current_content:
                     sections.append({
                         'section': current_section,
@@ -86,6 +100,7 @@ class VehicleDataProcessor:
                 current_content.append(line)
         
         if current_section and current_content:
+            # 文件遍历结束后，把最后一个章节/子章节也写入片段列表。
             sections.append({
                 'section': current_section,
                 'subsection': current_subsection,
@@ -97,6 +112,8 @@ class VehicleDataProcessor:
         return sections
     
     def prepare_texts_for_embedding(self, data: List[Dict[str, Any]]) -> Tuple[List[str], List[Dict[str, Any]]]:
+        # 把 section、subsection 和正文拼成完整文本，同时保留章节元数据。
+        # 检索命中后，metadata 可用于说明答案来自哪个手册章节。
         texts = []
         metadata = []
         
@@ -124,6 +141,7 @@ class VehicleDataProcessor:
         return texts, metadata
     
     def generate_embeddings(self, texts: List[str]) -> np.ndarray:
+        # 对所有知识片段生成向量。在线查询时会比较“问题向量”和这些片段向量的余弦相似度。
         if self.model is None:
             self.load_model()
         
@@ -134,6 +152,7 @@ class VehicleDataProcessor:
         return embeddings
     
     def save_vector_database(self, embeddings: np.ndarray, texts: List[str], metadata: List[Dict[str, Any]]):
+        # 保存离线构建结果。系统运行时直接加载这些文件，不需要每次重新解析车辆手册。
         # 保存向量数据
         vector_file = "vector_db/vehicle_embeddings.npy"
         np.save(vector_file, embeddings)
@@ -162,6 +181,8 @@ class VehicleDataProcessor:
         logger.info(f"JSON格式数据已保存到: {json_file}")
     
     def create_search_index(self, embeddings: np.ndarray, texts: List[str], metadata: List[Dict[str, Any]]):
+        # 保存统计/调试用的相似度矩阵和索引信息。
+        # 当前检索主流程仍是在 vehicle_vector_search.py 中实时计算“query vs 文档片段”的相似度。
 
         # 计算向量相似度矩阵（可选，用于快速检索）
         similarity_matrix = cosine_similarity(embeddings)
@@ -185,6 +206,7 @@ class VehicleDataProcessor:
         logger.info(f"索引信息已保存到: {index_file}")
     
     def process_vehicle_data(self, input_file: str):
+        # 离线知识库构建总入口：加载手册、整理文本、生成向量、保存向量库。
         logger.info("开始处理车载数据...")
         
         # 1. 加载数据

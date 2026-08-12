@@ -19,6 +19,8 @@ class VehicleVectorSearch:
     """车载向量搜索类"""
     
     def __init__(self, model_path,vector_db_path: str = "vector_db"):
+        # 运行时检索类：C++ 侧通过 pybind11 调用这个类的 search() 方法。
+        # model_path 是句向量模型路径，vector_db_path 是离线脚本生成的向量库目录。
         self.vector_db_path = vector_db_path
         self.model = None
         self.model_path=model_path
@@ -27,9 +29,12 @@ class VehicleVectorSearch:
         self.metadata = []
         self.similarity_matrix = None
         
+        # 启动时先加载向量、文本片段和元数据；SentenceTransformer 模型延迟到首次查询时加载。
         self._load_vector_database()
         
     def _load_vector_database(self):
+        # 加载 vehicle_data_processor.py 离线生成的 vector_db 文件。
+        # embeddings 用来参与相似度计算，texts/metadata 用来返回命中的原始知识片段。
         try:
             embeddings_file = os.path.join(self.vector_db_path, "vehicle_embeddings.npy")
             if os.path.exists(embeddings_file):
@@ -59,6 +64,7 @@ class VehicleVectorSearch:
             raise
     
     def load_model(self, model_name):
+        # 加载本地 SentenceTransformer 模型，用于把用户问题编码成 query embedding。
         try:
             logger.info(f"正在加载模型: {model_name}")
             
@@ -86,13 +92,21 @@ class VehicleVectorSearch:
             raise
     
     def search(self, query: str, top_k: int = 5, threshold: float = 0.5) -> List[Dict[str, Any]]:
+        # 在线语义检索核心流程：
+        # 1. 将用户问题编码成向量；
+        # 2. 与知识库中所有片段向量计算余弦相似度；
+        # 3. 按相似度从高到低取 TopK；
+        # 4. 过滤低于 threshold 的结果。
         if self.model is None:
             self.load_model(self.model_path)
         
+        # query_embedding 只表示“问题语义”，不会生成回答。
         query_embedding = self.model.encode([query])
         
+        # 余弦相似度越高，表示用户问题与某个手册片段越相关。
         similarities = cosine_similarity(query_embedding, self.embeddings)[0]
         
+        # 从相似度最高的片段开始取候选。
         top_indices = np.argsort(similarities)[::-1][:top_k]
         
         results = []
@@ -112,6 +126,7 @@ class VehicleVectorSearch:
         return results
     
     def get_statistics(self) -> Dict[str, Any]:
+        # 调试/演示用：查看当前向量库规模、向量维度和章节数量。
         sections = set(m['section'] for m in self.metadata if m['section'])
         subsections = set(m['subsection'] for m in self.metadata if m['subsection'])
         
@@ -125,6 +140,7 @@ class VehicleVectorSearch:
         }
     
     def print_search_results(self, results: List[Dict[str, Any]], query: str = ""):
+        # 本地演示用打印函数，不参与 C++ 主链路。
         if query:
             print(f"\n查询: '{query}'")
         
@@ -145,6 +161,8 @@ class VehicleVectorSearch:
 
 
 def main():
+    # 单独运行该文件时用于验证向量库是否能正常加载和检索。
+    # 实际系统运行时通常由 C++ 的 EdgeLLMRAGSystem 通过 pybind11 调用。
     base_dir = os.path.dirname(os.path.abspath(__file__))
     model_path = os.path.join(base_dir, "..", "models")
     searcher = VehicleVectorSearch(os.path.normpath(model_path))

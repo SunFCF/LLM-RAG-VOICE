@@ -17,16 +17,22 @@ namespace edge_llm_rag
         :  is_initialized_(false)
     {
 
+        // 将 automotive_edge_rag/python 加入 Python 搜索路径，
+        // 这样 C++ 进程才能 import vehicle_vector_search。
         py::module_ sys = py::module_::import("sys");
         py::list path = sys.attr("path");
         path.append("python");
 
+        // 创建 Python 侧 VehicleVectorSearch 对象。
+        // 它会加载 vector_db 目录下已经生成好的文本向量和元数据。
         py::module_ mod = py::module_::import("vehicle_vector_search");
         searcher = mod.attr("VehicleVectorSearch")("vector_db");
 
         std::cout << "Loading model once..." << std::endl;
         auto load_t0 = std::chrono::high_resolution_clock::now();
 
+        // 模型目录位于 automotive_edge_rag/models。
+        // 这里只加载一次 SentenceTransformer，避免每次查询都重新加载模型。
         fs::path cpp_dir = fs::absolute(__FILE__).parent_path();
         fs::path model_path = cpp_dir.parent_path() / "models";
         searcher.attr("load_model")(model_path.string());
@@ -75,13 +81,15 @@ namespace edge_llm_rag
             return "系统未初始化";
         }
 
+        // 优先查缓存：重复问题直接返回结果，减少向量检索或 LLM 推理耗时。
         std::string cached_response = get_from_cache(query);
         if (!cached_response.empty())
         {
             return cached_response;
         }
 
-        // 分类查询
+        // 第一步先做规则分类，而不是先检索知识库。
+        // 分类结果决定后续是否需要检索，以及是否需要调用 LLM。
         auto classification = classify_query(query);
 
         std::string response;
@@ -91,12 +99,14 @@ namespace edge_llm_rag
             std::cout << "===============================" << std::endl;
             std::cout << "紧急查询 detected, using RAG only response." << std::endl;
             std::cout << "===============================" << std::endl;
+            // 紧急问题优先快：直接检索车载手册并播报原文片段。
             response = rag_only_response(query);
             break;
         case QueryClassification::FACTUAL_QUERY:
             std::cout << "===============================" << std::endl;
             std::cout << "事实性查询 detected, using RAG only response." << std::endl;
             std::cout << "===============================" << std::endl;
+            // 事实类车辆知识问题也走知识库直答，避免 LLM 编造。
             response = rag_only_response(query);
             break;
         case QueryClassification::COMPLEX_QUERY:
@@ -104,18 +114,21 @@ namespace edge_llm_rag
             std::cout << "复杂查询 detected, using hybrid response." << std::endl;
             std::cout << "===============================" << std::endl;
 
+            // 复杂问题需要 LLM 组织语言：先检索，再把知识片段注入 Prompt。
             response = hybrid_response(query);
             break;
         case QueryClassification::CREATIVE_QUERY:
             std::cout << "===============================" << std::endl;
             std::cout << "创意查询 detected, using LLM only response." << std::endl;
             std::cout << "===============================" << std::endl;
+            // 创意/开放类问题通常不依赖车载手册，直接交给 LLM。
             response = llm_only_response(query);
             break;
         default:
             std::cout << "===============================" << std::endl;
             std::cout << "未知查询类型, using adaptive response." << std::endl;
             std::cout << "===============================" << std::endl;
+            // 未知类型保守走混合路径：有知识片段就增强，没有就退化为 LLM。
             response = hybrid_response(query);
         }
 
@@ -137,6 +150,8 @@ namespace edge_llm_rag
 
     void EdgeLLMRAGSystem::rag_message_worker(const std::string &rag_text)
     {
+        // 知识库直答路径使用该函数将检索片段按标点切开，
+        // 分段送给 TTS，避免整段文本合成造成首包等待过长。
         static const std::wregex wide_delimiter(
             L"([。！？；：\n]|\\?\\s|\\!\\s|\\；|\\，|\\、|\\|)");
         const std::wstring END_MARKER = L"END";
@@ -194,6 +209,8 @@ namespace edge_llm_rag
     std::string EdgeLLMRAGSystem::rag_only_response(const std::string &query, bool preload)
     {
         auto t0 = std::chrono::high_resolution_clock::now();
+        // 调用 Python VehicleVectorSearch.search(query, top_k=1, threshold=0.5)。
+        // 这里的 RAG-only 更准确叫“知识库检索直答”：只检索并播报片段，不调用 LLM。
         py::object results = searcher.attr("search")(query, 1, 0.5);
         auto t1 = std::chrono::high_resolution_clock::now();
         double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
@@ -224,6 +241,7 @@ namespace edge_llm_rag
 
         if (!preload)
         {
+            // preload=true 时只把结果写入缓存，不播报；正常查询才转给 TTS。
             rag_message_worker(answer);
         }
 
@@ -234,6 +252,8 @@ namespace edge_llm_rag
 
     std::string EdgeLLMRAGSystem::llm_only_response(const std::string &query)
     {
+        // LLM 服务是 ZeroMQ REP 服务，监听 tcp://*:8899。
+        // RAG 模块作为客户端把问题发过去，LLM 侧流式输出再转给 TTS。
         auto response = llm_client_.request(query);
         std::cout << "[tts -> RAG] received: " << response << std::endl;
         return response;
@@ -241,9 +261,11 @@ namespace edge_llm_rag
 
     std::string EdgeLLMRAGSystem::hybrid_response(const std::string &query)
     {
-        // 结合RAG和LLM的响应
+        // 结合 RAG 和 LLM 的响应：
+        // 先检索知识库片段，再通过 <rag> 标签把片段带给 LLM。
         std::string rag_part = rag_only_response(query,true);
         if (rag_part.find("No results") != std::string::npos){
+            // 如果没有召回到可信知识片段，则退化为 LLM-only。
             return llm_only_response(query);
         }
         std::string llm_query = query + "<rag>" + rag_part;
