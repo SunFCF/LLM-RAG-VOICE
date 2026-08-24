@@ -64,7 +64,7 @@ std::wstring extract_after_think(const std::wstring &input)
     // 过滤处理
     std::wstring filtered;
     for (wchar_t c : input)
-    {
+    {   // 没有要查找的字符，追加内容
         if (punct.find(c) == std::wstring::npos)
         {
             filtered += c;
@@ -164,20 +164,6 @@ void callback(RKLLMResult *result, void *userdata, LLMCallState state)
 
         printf("%s", result->text);
 
-        // std::wstring wide_text = utf8_to_wstring(result->text);
-        // buffer_ += wide_text;
-
-        // if (split_chars.count(wide_text))
-        // {
-        //     std::cout << "split_chars"<< wstring_to_utf8(wide_text)<<std::endl;
-        //     if (!buffer_.empty())
-        //     {
-        //         auto response = client.request(wstring_to_utf8(buffer_));
-        //         std::cout << "Client received: " << response << std::endl;
-
-        //         buffer_.clear();
-        //     }
-        // }
         std::wstring wide_text = utf8_to_wstring(result->text);
 
         for (wchar_t c : wide_text)
@@ -262,7 +248,7 @@ std::pair<std::string, std::string> split_rag_tag(const std::string &llm_query)
     {
         return {llm_query, ""};
     }
-
+    // 分割用户问题和检索上下文(提示词)
     return {
         llm_query.substr(0, tag_pos),
         llm_query.substr(tag_pos + TAG.length())};

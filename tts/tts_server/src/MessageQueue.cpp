@@ -3,7 +3,7 @@
 void DoubleMessageQueue::push_text(const std::string &msg)
 {
     // LLM/RAG 分段文本进入 text_queue，等待合成线程消费。
-    {
+    {   // 使用 lock_guard 拿到的互斥锁，会在作用域结束时自动释放
         std::lock_guard<std::mutex> lock(text_mutex_);
         text_queue_.push(msg);
     }
@@ -13,6 +13,7 @@ void DoubleMessageQueue::push_text(const std::string &msg)
 std::string DoubleMessageQueue::pop_text()
 {
     // 合成线程阻塞等待文本；stop_ 被置位时返回空字符串，用于结束线程。
+    // 使用 unique_lock 拿到的互斥锁，会在作用域结束时自动释放，并且休眠时会自动释放，唤醒后在获取
     std::unique_lock<std::mutex> lock(text_mutex_);
     text_cond_.wait(lock, [this]
                     { return !text_queue_.empty() || stop_; });
@@ -30,10 +31,11 @@ void DoubleMessageQueue::push_audio(std::unique_ptr<int16_t[]> data, size_t leng
     // TTS 合成出的 PCM 音频进入 audio_queue，等待播放线程消费。
     // is_last 用来告诉播放线程：播完这一段后可以回传“播放完成”状态。
     AudioMessage msg{std::move(data), length, is_last};
-    {
+    {   
         std::lock_guard<std::mutex> lock(audio_mutex_);
         audio_queue_.push(std::move(msg));
     }
+    // 唤醒等待的播放线程
     audio_cond_.notify_one();
 }
 

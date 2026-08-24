@@ -9,7 +9,7 @@ ZmqClient::ZmqClient(const std::string& address) {
 
 void ZmqClient::sendRequest(const std::string& message) {
     // 将 std::string 拷贝进 zmq::message_t 后发送。
-    zmq::message_t request(message.size());
+    zmq::message_t request(message.size()); 
     memcpy(request.data(), message.data(), message.size());
     if (!socket_->send(request, zmq::send_flags::none)) {
         throw ZmqCommunicationError("Send timeout");
@@ -17,7 +17,7 @@ void ZmqClient::sendRequest(const std::string& message) {
 }
 
 std::string ZmqClient::receiveResponse() {
-    // REQ 模式要求 send/recv 交替执行；这里等待服务端确认或返回结果。
+    // REQ 模式要求 send/recv 交替执行；这里等待服务端确认或返回结果（阻塞等待回复）。
     zmq::message_t reply;
     if (!socket_->recv(reply)) {
         throw ZmqCommunicationError("Receive timeout");

@@ -7,7 +7,7 @@
 
 namespace edge_llm_rag
 {
-
+    // 存放原始特征数据结构体
     struct QueryFeatures
     {
         // 从用户问题中命中的关键词集合。
@@ -22,7 +22,7 @@ namespace edge_llm_rag
         bool contains_emergency_words;     
         bool contains_technical_words;   
     };
-
+    // 存放分类结果的结构体
     struct QueryClassification
     {
         enum QueryType
@@ -34,13 +34,13 @@ namespace edge_llm_rag
             UNKNOWN_QUERY    // 未知类：默认走 RAG+LLM。
         };
 
-        QueryType query_type;
-        float confidence;
-        std::string reasoning;
-        bool requires_immediate_response;
+        QueryType query_type;               // 查询类型
+        float confidence;                   // 分类置信度
+        std::string reasoning;              // 分类理由
+        bool requires_immediate_response;   // 是否需要立即响应,
     };
 
-
+    // 查询分类器类（功能函数类）
     class QueryClassifier
     {
     public:

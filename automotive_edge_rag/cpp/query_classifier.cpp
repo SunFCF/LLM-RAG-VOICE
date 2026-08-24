@@ -10,7 +10,7 @@ namespace edge_llm_rag
     {
         initialize_keyword_dictionary();
     }
-
+    // 计算features分数
     QueryFeatures QueryClassifier::analyze_query_features(const std::string &query)
     {
         QueryFeatures features;
@@ -31,7 +31,7 @@ namespace edge_llm_rag
 
         return features;
     }
-
+    // 根据features分数进行查询分类
     QueryClassification QueryClassifier::classify_query(const std::string &query)
     {
         QueryFeatures features = analyze_query_features(query);
@@ -109,16 +109,17 @@ namespace edge_llm_rag
             "天气", "笑话", "故事", "新闻", "百科", "科普", "翻译", "计算", "单位换算",
             "今天", "明天", "现在", "附近", "哪里有", "怎么走"};
     }
-
+    // 提取查询中的关键词
     std::vector<std::string> QueryClassifier::extract_keywords(const std::string &query)
     {
         std::vector<std::string> keywords;
 
         // 简单规则匹配：只要 query 中包含词表里的词，就认为命中该关键词。
+        // 遍历所有词典类别
         for (const auto &[category, words] : keyword_dict_)
-        {
+        {   // 遍历该类别的所有词汇
             for (const auto &word : words)
-            {
+            {   // 检查查询中是否包含该词汇
                 if (query.find(word) != std::string::npos)
                 {
                     keywords.push_back(word);
@@ -128,25 +129,25 @@ namespace edge_llm_rag
 
         return keywords;
     }
-
+    // 计算紧急程度分数
     float QueryClassifier::calculate_urgency_score(const std::vector<std::string> &keywords)
     {
         float score = 0.0f;
         int emergency_count = 0;
-
+        // 统计紧急词汇数量
         for (const auto &keyword : keywords)
-        {
+        {   
             if (std::find(keyword_dict_["emergency"].begin(),
                           keyword_dict_["emergency"].end(), keyword) != keyword_dict_["emergency"].end())
             {
                 emergency_count++;
             }
         }
-
+        // 计算分数：每个紧急词汇贡献0.3分，最高1.0分
         score = std::min(1.0f, static_cast<float>(emergency_count) * 0.3f);
         return score;
     }
-
+    // 计算复杂度分数
     float QueryClassifier::calculate_complexity_score(const std::string &query,
                                                       const std::vector<std::string> &keywords)
     {

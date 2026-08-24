@@ -9,9 +9,9 @@
 #include <cstdint>
 
 struct AudioMessage {
-    std::unique_ptr<int16_t[]> data;
-    size_t length;
-    bool is_last = false;
+    std::unique_ptr<int16_t[]> data;    // 存放音频数据的智能指针，离开作用域时自动释放内存
+    size_t length;                      // 音频数据长度
+    bool is_last = false;               // 标记是否为最后一段音频
 };
 
 class DoubleMessageQueue {

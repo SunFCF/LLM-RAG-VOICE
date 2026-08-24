@@ -159,7 +159,7 @@ namespace edge_llm_rag
         std::wstring_convert<std::codecvt_utf8<wchar_t>> converter;
 
         std::wstring wide_text = converter.from_bytes(rag_text) + END_MARKER;
-
+        // 查找所有标点符号
         std::wsregex_iterator it(wide_text.begin(), wide_text.end(), wide_delimiter);
         std::wsregex_iterator end;
 
@@ -171,7 +171,7 @@ namespace edge_llm_rag
             ++it;
             ++skip_counter;
         }
-
+        // 将检索结果按标点切分、发送
         while (it != end)
         {
             size_t seg_start = last_pos;
@@ -179,7 +179,7 @@ namespace edge_llm_rag
             last_pos = seg_end + it->length();
 
             std::wstring wide_segment = wide_text.substr(seg_start, seg_end - seg_start);
-
+            // 去除首尾空白字符（空格、制表符、换行符、回车符）
             wide_segment.erase(0, wide_segment.find_first_not_of(L" \t\n\r"));
             wide_segment.erase(wide_segment.find_last_not_of(L" \t\n\r") + 1);
 
@@ -193,7 +193,7 @@ namespace edge_llm_rag
             ++it;
         }
 
-        // 处理剩余内容
+        // 处理剩余内容(最后一个标点后的内容)
         if (last_pos < wide_text.length())
         {
             std::wstring last_segment = wide_text.substr(last_pos);
@@ -227,7 +227,7 @@ namespace edge_llm_rag
 
         std::string answer;
         for (const auto &item : results)
-        {
+        {   // 遍历检索结果,将结果拼接成最终答案
             double sim = item["similarity"].cast<double>();
             std::string text = item["text"].cast<std::string>();
             answer = item["text"].cast<std::string>();
